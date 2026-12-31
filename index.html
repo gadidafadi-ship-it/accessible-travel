@@ -107,9 +107,11 @@ function dist(a,b){
 }
 
 /* הערכת קושי על סמך סוגי מידע שונים */
-function assessDifficulty(siteTags,nearbyPaths){
+function assessDifficulty(siteTags,nearbyPaths=[]){
  const evidence={};
- const allTags=[siteTags,...nearbyPaths.map(p=>p.tags)];
+ /* רשימת דרכים עשויה להיות חסרה בפריטים שנשמרו בעבר */
+ if(!Array.isArray(nearbyPaths)) nearbyPaths=[];
+ const allTags=[siteTags||{},...nearbyPaths.map(p=>p.tags||{})];
 
  function add(key,label,level){
   if(!evidence[key]||level>evidence[key].level){
