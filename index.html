@@ -14,73 +14,444 @@ input,select{width:100%;font:inherit;padding:.7rem;border:2px solid var(--sign);
 button,a.btn{font:inherit;font-weight:700;display:inline-block;margin:.5rem 0 0 .4rem;padding:.6rem 1rem;border:2px solid var(--sign);border-radius:8px;background:var(--sign);color:var(--on);text-decoration:none}
 .stop{background:var(--card);border-radius:10px;padding:1rem;margin:.8rem 0;border-inline-start:8px solid var(--sign)}
 .stop h3,.stop p{margin:.2rem 0}
+#difficultyInfo{margin-top:.5rem}
+.difficulty-warning{font-size:.9em;margin-top:.3rem!important}
+.difficulty-evidence{font-size:.9em;margin-top:.3rem!important}
 </style>
 </head>
 <body>
+
 <h1>♿ טיול בצעדים קצרים</h1>
+
+<button id="difficultyBtn" type="button" aria-expanded="false">מה משמעות דרגת הקושי?</button>
+
+<div id="difficultyInfo" class="stop" hidden>
+<h3>סולם דרגות הקושי</h3>
+<p>1 – קל מאוד: הליכה קצרה, נוחה ושטוחה.</p>
+<p>2 – קל: הליכה מתונה, שיפועים קלים ומעט מדרגות.</p>
+<p>3 – בינוני: הליכה ארוכה יותר, שיפועים או משטחים לא אחידים.</p>
+<p>4 – קשה: עליות משמעותיות, מדרגות רבות או צורך במנוחות תכופות.</p>
+<p>5 – קשה מאוד: מסלול תלול, מאמץ רב או מרחק משמעותי ללא אפשרות מנוחה.</p>
+<p>הדירוג הוא הערכה כללית בלבד, ולא אישור לנגישות המקום.</p>
+</div>
+
 <label for="where">לאן נוסעים? (עיר או יישוב)</label>
 <input id="where" placeholder="למשל: חיפה, או Vienna">
+
 <label for="area">איך מטיילים?</label>
-<select id="area"><option value="10000">ברכב (עד 10 ק״מ מהמרכז)</option><option value="4000">משולב (עד 4 ק״מ)</option><option value="800">רגלי (עד 800 מטר)</option></select>
+<select id="area">
+<option value="10000">ברכב (עד 10 ק״מ מהמרכז)</option>
+<option value="4000">משולב (עד 4 ק״מ)</option>
+<option value="800">רגלי (עד 800 מטר)</option>
+</select>
+
 <label for="walk">מרחק מרבי מחניית נכים</label>
-<select id="walk"><option>50</option><option selected>100</option><option>200</option><option>400</option></select>
+<select id="walk">
+<option>50</option>
+<option selected>100</option>
+<option>200</option>
+<option>400</option>
+</select>
+
 <button id="go">מצא מקומות</button>
 <p id="status" role="status"></p>
 <div id="results"></div>
+
 <h2>המסלול שלי</h2>
 <div id="trip"></div>
+
 <p>המידע מ-OpenStreetMap ומ-Wikidata, נכתב בידי מתנדבים ועלול להיות חסר. יש לוודא טלפונית לפני היציאה.</p>
+
 <script>
 const $=id=>document.getElementById(id);
-let trip=[];try{trip=JSON.parse(localStorage.getItem('trip2'))||[]}catch(e){}
-const el=(t,x,c)=>{const n=document.createElement(t);if(x)n.textContent=x;if(c)n.className=c;return n};
-const get=async(u,o)=>{const r=await fetch(u,o);if(!r.ok)throw new Error(r.status);return r.json()};
-function link(t,u){const a=el('a',t,'btn');a.href=u;a.target='_blank';a.rel='noopener';return a}
+
+$('difficultyBtn').onclick=()=>{
+ const info=$('difficultyInfo');
+ info.hidden=!info.hidden;
+ $('difficultyBtn').setAttribute('aria-expanded',String(!info.hidden));
+};
+
+let trip=[];
+try{trip=JSON.parse(localStorage.getItem('trip2'))||[]}catch(e){}
+
+const el=(t,x,c)=>{
+ const n=document.createElement(t);
+ if(x)n.textContent=x;
+ if(c)n.className=c;
+ return n;
+};
+
+const get=async(u,o)=>{
+ const r=await fetch(u,o);
+ if(!r.ok)throw new Error(r.status);
+ return r.json();
+};
+
+function link(t,u){
+ const a=el('a',t,'btn');
+ a.href=u;
+ a.target='_blank';
+ a.rel='noopener';
+ return a;
+}
+
+/* חישוב מרחק בין שתי נקודות */
+function dist(a,b){
+ if(!Number.isFinite(a.lat)||!Number.isFinite(a.lon)||
+    !Number.isFinite(b.lat)||!Number.isFinite(b.lon))return Infinity;
+
+ const k=111320;
+ const x=(a.lon-b.lon)*k*Math.cos(a.lat*Math.PI/180);
+ const y=(a.lat-b.lat)*k;
+ return Math.round(Math.hypot(x,y));
+}
+
+/* הערכת קושי על סמך סוגי מידע שונים */
+function assessDifficulty(siteTags,nearbyPaths){
+ const evidence={};
+ const allTags=[siteTags,...nearbyPaths.map(p=>p.tags)];
+
+ function add(key,label,level){
+  if(!evidence[key]||level>evidence[key].level){
+   evidence[key]={label,level};
+  }
+ }
+
+ /* מדרגות */
+ if(allTags.some(t=>t.highway==='steps'||t.step_count)){
+  add('steps','מדרגות',4);
+ }
+
+ /* שיפועים */
+ const inclines=allTags.map(t=>t.incline).filter(Boolean);
+
+ if(inclines.length){
+  let level=1;
+
+  inclines.forEach(value=>{
+   const v=String(value).toLowerCase();
+   const number=parseFloat(v.replace('%',''));
+
+   if(v!=='0'&&v!=='0%'&&v!=='level'&&v!=='no'){
+    level=Math.max(level,3);
+    if(Number.isFinite(number)&&Math.abs(number)>8){
+     level=Math.max(level,4);
+    }
+   }
+  });
+
+  add('incline','שיפועים',level);
+ }
+
+ /* סוג המשטח */
+ const surfaces=allTags.map(t=>t.surface).filter(Boolean);
+
+ if(surfaces.length){
+  let level=1;
+
+  surfaces.forEach(value=>{
+   const s=String(value).toLowerCase();
+
+   if(['gravel','ground','grass','cobblestone','sett'].includes(s)){
+    level=Math.max(level,3);
+   }
+
+   if(['sand','mud','rock'].includes(s)){
+    level=Math.max(level,4);
+   }
+  });
+
+  add('surface','סוג המשטח',level);
+ }
+
+ /* איכות הדרך */
+ const smoothness=allTags.map(t=>t.smoothness).filter(Boolean);
+
+ if(smoothness.length){
+  let level=1;
+
+  smoothness.forEach(value=>{
+   const s=String(value).toLowerCase();
+
+   if(s==='intermediate')level=Math.max(level,3);
+
+   if(['bad','very_bad','horrible','very_horrible','impassable'].includes(s)){
+    level=Math.max(level,4);
+   }
+  });
+
+  add('smoothness','איכות פני הדרך',level);
+ }
+
+ /* דירוג מסלול קיים */
+ const scales=allTags.map(t=>t.sac_scale).filter(Boolean);
+
+ if(scales.length){
+  let level=1;
+
+  scales.forEach(value=>{
+   const s=String(value).toLowerCase();
+
+   if(s.includes('demanding')||s.includes('alpine')){
+    level=Math.max(level,5);
+   }else if(s.includes('mountain_hiking')){
+    level=Math.max(level,4);
+   }else if(s.includes('hiking')){
+    level=Math.max(level,3);
+   }
+  });
+
+  add('scale','דירוג מסלול קיים',level);
+ }
+
+ const factors=Object.values(evidence);
+
+ if(factors.length<2){
+  return {enough:false};
+ }
+
+ let score=Math.max(...factors.map(x=>x.level));
+
+ const challenging=factors.filter(x=>x.level>=3).length;
+
+ if(challenging>=2&&score<5){
+  score++;
+ }
+
+ score=Math.min(5,score);
+
+ return {
+  enough:true,
+  score,
+  factors:factors.map(x=>x.label)
+ };
+}
+
+function difficultyText(p){
+ const result=assessDifficulty(p.tags,p.nearbyPaths);
+
+ if(!result.enough){
+  return [el('p','דרגת קושי: אין מספיק מידע')];
+ }
+
+ const labels={
+  1:'קל מאוד',
+  2:'קל',
+  3:'בינוני',
+  4:'קשה',
+  5:'קשה מאוד'
+ };
+
+ return [
+  el('p',`דרגת קושי משוערת: ${result.score} – ${labels[result.score]}`),
+  el('p','המידע שנמצא: '+result.factors.join(', '),'difficulty-evidence'),
+  el('p','הערכה משוערת – מומלץ לוודא לפני ההגעה.','difficulty-warning')
+ ];
+}
+
 function card(p,i){
  const c=el('div','','stop');
- c.append(el('h3',p.name),el('p',p.about),el('p','♿ '+p.access),el('p','🅿️ '+p.park),el('p','🕒 '+p.hours));
- c.append(link('Waze',`https://waze.com/ul?ll=${p.lat},${p.lon}&navigate=yes`),link('מידע נוסף','https://www.google.com/search?q='+encodeURIComponent(p.name+' נגישות שעות')));
- if(/^https?:\/\//.test(p.site||''))c.append(link('אתר רשמי',p.site));
+
+ c.append(
+  el('h3',p.name),
+  el('p',p.about),
+  el('p','♿ '+p.access)
+ );
+
+ difficultyText(p).forEach(x=>c.append(x));
+
+ c.append(
+  el('p','🅿️ '+p.park),
+  el('p','🕒 '+p.hours)
+ );
+
+ c.append(
+  link('Waze',`https://waze.com/ul?ll=${p.lat},${p.lon}&navigate=yes`),
+  link('מידע נוסף','https://www.google.com/search?q='+encodeURIComponent(p.name+' נגישות שעות'))
+ );
+
+ if(/^https?:\/\//.test(p.site||'')){
+  c.append(link('אתר רשמי',p.site));
+ }
+
  const b=el('button',i==null?'הוסף למסלול':'הסר');
- b.onclick=()=>{if(i!=null)trip.splice(i,1);else if(!trip.some(x=>x.id===p.id)){trip.push(p);b.textContent='נוסף'}save()};
- c.append(b);return c}
-function draw(){$('trip').replaceChildren(...(trip.length?trip.map(card):[el('p','עדיין ריק.')]))}
-function save(){try{localStorage.setItem('trip2',JSON.stringify(trip))}catch(e){}draw()}
+
+ b.onclick=()=>{
+  if(i!=null)trip.splice(i,1);
+  else if(!trip.some(x=>x.id===p.id)){
+   trip.push(p);
+   b.textContent='נוסף';
+  }
+  save();
+ };
+
+ c.append(b);
+ return c;
+}
+
+function draw(){
+ $('trip').replaceChildren(
+  ...(trip.length?trip.map(card):[el('p','עדיין ריק.')])
+ );
+}
+
+function save(){
+ try{localStorage.setItem('trip2',JSON.stringify(trip))}catch(e){}
+ draw();
+}
+
 draw();
-function dist(a,b){const k=111320,x=(a.lon-b.lon)*k*Math.cos(a.lat*Math.PI/180),y=(a.lat-b.lat)*k;return Math.round(Math.hypot(x,y))}
-const WC={yes:'מסומן כנגיש לכיסא גלגלים',limited:'נגישות חלקית',no:'מסומן כלא נגיש'};
+
+const WC={
+ yes:'מסומן כנגיש לכיסא גלגלים',
+ limited:'נגישות חלקית',
+ no:'מסומן כלא נגיש'
+};
+
 $('go').onclick=async()=>{
- const q=$('where').value.trim();if(!q)return $('status').textContent='כתבו יעד.';
- $('go').disabled=true;$('status').textContent='מחפש...';$('results').replaceChildren();
+ const q=$('where').value.trim();
+
+ if(!q)return $('status').textContent='כתבו יעד.';
+
+ $('go').disabled=true;
+ $('status').textContent='מחפש...';
+ $('results').replaceChildren();
+
  let step='איתור היעד';
+
  try{
-  const g=await get('https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=he&q='+encodeURIComponent(q));
-  if(!g[0]){$('status').textContent='היעד לא נמצא. נסו איות אחר או אנגלית.';return}
+  const g=await get(
+   'https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=he&q='+encodeURIComponent(q)
+  );
+
+  if(!g[0]){
+   $('status').textContent='היעד לא נמצא. נסו איות אחר או אנגלית.';
+   return;
+  }
+
   const at=`(around:${$('area').value},${g[0].lat},${g[0].lon})`;
-  const query=`[out:json][timeout:40];(nwr["tourism"~"^(attraction|museum|viewpoint|gallery|zoo|aquarium)$"]["name"]${at};nwr["leisure"~"^(park|garden)$"]["name"]["wikidata"]${at};)->.p;.p out center 60;nwr["amenity"="parking_space"]["parking_space"="disabled"](around.p:400);out center;`;
-  step='חיפוש האתרים';const opt={method:'POST',body:new URLSearchParams({data:query})};
-  const data=await get('https://overpass-api.de/api/interpreter',opt).catch(()=>get('https://overpass.private.coffee/api/interpreter',opt));
-  const all=data.elements.map(e=>({...e,lat:e.lat??e.center?.lat,lon:e.lon??e.center?.lon,tags:e.tags||{}}));
+
+  const query=`
+[out:json][timeout:60];
+(
+ nwr["tourism"~"^(attraction|museum|viewpoint|gallery|zoo|aquarium)$"]["name"]${at};
+ nwr["leisure"~"^(park|garden)$"]["name"]["wikidata"]${at};
+)->.p;
+
+.p out center 60;
+
+way(around.p:100)["highway"~"^(footway|path|steps|pedestrian|track)$"];
+out center;
+
+nwr["amenity"="parking_space"]["parking_space"="disabled"](around.p:400);
+out center;
+`;
+
+  step='חיפוש האתרים ודרכי ההליכה';
+
+  const opt={
+   method:'POST',
+   body:new URLSearchParams({data:query})
+  };
+
+  const data=await get(
+   'https://overpass-api.de/api/interpreter',opt
+  ).catch(()=>get(
+   'https://overpass.private.coffee/api/interpreter',opt
+  ));
+
+  const all=data.elements.map(e=>({
+   ...e,
+   lat:e.lat??e.center?.lat,
+   lon:e.lon??e.center?.lon,
+   tags:e.tags||{}
+  }));
+
   const parks=all.filter(e=>e.tags.parking_space==='disabled');
+
+  const paths=all.filter(e=>
+   e.type==='way'&&
+   ['footway','path','steps','pedestrian','track'].includes(e.tags.highway)
+  );
+
+  const sites=all.filter(e=>
+   e.tags.name&&
+   e.tags.parking_space!=='disabled'&&
+   (e.tags.tourism||e.tags.leisure)
+  );
+
   const max=+$('walk').value;
-  let list=all.filter(e=>e.tags.name&&e.tags.parking_space!=='disabled'&&e.tags.wheelchair!=='no').map(e=>{
-   const t=e.tags,d=Math.min(...parks.map(k=>dist(e,k)));
-   return{id:e.type+e.id,lat:e.lat,lon:e.lon,wd:t.wikidata,d,
-    name:t['name:he']||t.name,about:t['description:he']||(t.tourism==='viewpoint'?'תצפית':t.tourism==='museum'?'מוזיאון':t.leisure?'פארק או גן':'אתר ביקור'),
+
+  let list=sites.map(e=>{
+   const t=e.tags;
+
+   const d=parks.length?
+    Math.min(...parks.map(k=>dist(e,k))):
+    Infinity;
+
+   /* כל הדרכים שמופו בסביבת האתר */
+   const nearbyPaths=paths.filter(path=>
+    dist(e,path)<=150
+   );
+
+   return{
+    id:e.type+e.id,
+    lat:e.lat,
+    lon:e.lon,
+    wd:t.wikidata,
+    tags:t,
+    nearbyPaths,
+    name:t['name:he']||t.name,
+    about:t['description:he']||
+     (t.tourism==='viewpoint'?'תצפית':
+      t.tourism==='museum'?'מוזיאון':
+      t.leisure?'פארק או גן':'אתר ביקור'),
     access:WC[t.wheelchair]||'אין מידע על נגישות',
-    park:d<=max?`חניית נכים במרחק כ-${d} מטר בקו אווירי`:isFinite(d)&&d<=400?`חניית הנכים הקרובה: כ-${d} מטר`:'לא ידוע על חניית נכים קרובה',
-    hours:t.opening_hours||'שעות לא ידועות',site:t.website||''}});
-  const score=p=>(p.d<=max?4:0)+(p.access===WC.yes?3:0)+(p.wd?1:0);
+    park:d<=max?
+     `חניית נכים במרחק כ-${d} מטר בקו אווירי`:
+     isFinite(d)&&d<=400?
+     `חניית הנכים הקרובה: כ-${d} מטר`:
+     'לא ידוע על חניית נכים קרובה',
+    hours:t.opening_hours||'שעות לא ידועות',
+    site:t.website||''
+   };
+  });
+
+  const score=p=>
+   (p.d<=max?4:0)+
+   (p.access===WC.yes?3:0)+
+   (p.wd?1:0);
+
   list=list.sort((a,b)=>score(b)-score(a)).slice(0,12);
+
   const ids=list.map(p=>p.wd).filter(Boolean);
+
   if(ids.length)try{
-   const w=await get('https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&origin=*&props=labels|descriptions&languages=he|en&ids='+ids.join('|'));
-   for(const p of list){const x=w.entities[p.wd];if(!x)continue;p.name=x.labels?.he?.value||p.name;p.about=(x.descriptions?.he||x.descriptions?.en)?.value||p.about}
+   const w=await get(
+    'https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&origin=*&props=labels|descriptions&languages=he|en&ids='+ids.join('|')
+   );
+
+   for(const p of list){
+    const x=w.entities[p.wd];
+    if(!x)continue;
+    p.name=x.labels?.he?.value||p.name;
+    p.about=(x.descriptions?.he||x.descriptions?.en)?.value||p.about;
+   }
   }catch(e){}
+
   $('results').replaceChildren(...list.map(p=>card(p)));
-  $('status').textContent=list.length?`נמצאו ${list.length} מקומות.`:'לא נמצאו מקומות. נסו אזור רחב יותר.';
- }catch(e){$('status').textContent=/^https?:$/.test(location.protocol)?`תקלה בשלב ${step} (${e.message}). נסו שוב בעוד דקה.`:'הקובץ נפתח בתצוגה מקדימה. יש להעלות אותו לאינטרנט ולפתוח את הקישור ב-Safari.'}
- finally{$('go').disabled=false}
+
+  $('status').textContent=list.length?
+   `נמצאו ${list.length} מקומות.`:
+   'לא נמצאו מקומות. נסו אזור רחב יותר.';
+
+ }catch(e){
+  $('status').textContent=
+   `תקלה בשלב ${step} (${e.message}). נסו שוב בעוד דקה.`;
+ }
+ finally{
+  $('go').disabled=false;
+ }
 };
 </script>
 </body>
