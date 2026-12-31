@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>טיול בצעדים קצרים</title>
+<style>
+:root{color-scheme:light;--bg:#eef2f1;--card:#fff;--ink:#14282b;--sign:#0b5d66;--on:#fff}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1c1e;--card:#182a2d;--ink:#eaf3f2;--sign:#6fd0d6;--on:#06272b}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:40rem;padding:1rem;background:var(--bg);color:var(--ink);font:18px/1.55 Arial,sans-serif}
+label{display:block;font-weight:700;margin-top:.8rem}
+input,select{width:100%;font:inherit;padding:.7rem;border:2px solid var(--sign);border-radius:8px;background:var(--card);color:var(--ink)}
+button,a.btn{font:inherit;font-weight:700;display:inline-block;margin:.5rem 0 0 .4rem;padding:.6rem 1rem;border:2px solid var(--sign);border-radius:8px;background:var(--sign);color:var(--on);text-decoration:none}
+.stop{background:var(--card);border-radius:10px;padding:1rem;margin:.8rem 0;border-inline-start:8px solid var(--sign)}
+.stop h3,.stop p{margin:.2rem 0}
+</style>
+</head>
+<body>
+<h1>♿ טיול בצעדים קצרים</h1>
+<label for="where">לאן נוסעים? (עיר או יישוב)</label>
+<input id="where" placeholder="למשל: חיפה, או Vienna">
+<label for="area">איך מטיילים?</label>
+<select id="area"><option value="10000">ברכב (עד 10 ק״מ מהמרכז)</option><option value="4000">משולב (עד 4 ק״מ)</option><option value="800">רגלי (עד 800 מטר)</option></select>
+<label for="walk">מרחק מרבי מחניית נכים</label>
+<select id="walk"><option>50</option><option selected>100</option><option>200</option><option>400</option></select>
+<button id="go">מצא מקומות</button>
+<p id="status" role="status"></p>
+<div id="results"></div>
+<h2>המסלול שלי</h2>
+<div id="trip"></div>
+<p>המידע מ-OpenStreetMap ומ-Wikidata, נכתב בידי מתנדבים ועלול להיות חסר. יש לוודא טלפונית לפני היציאה.</p>
+<script>
+const $=id=>document.getElementById(id);
+let trip=[];try{trip=JSON.parse(localStorage.getItem('trip2'))||[]}catch(e){}
+const el=(t,x,c)=>{const n=document.createElement(t);if(x)n.textContent=x;if(c)n.className=c;return n};
+const get=async(u,o)=>{const r=await fetch(u,o);if(!r.ok)throw new Error(r.status);return r.json()};
+function link(t,u){const a=el('a',t,'btn');a.href=u;a.target='_blank';a.rel='noopener';return a}
+function card(p,i){
+ const c=el('div','','stop');
+ c.append(el('h3',p.name),el('p',p.about),el('p','♿ '+p.access),el('p','🅿️ '+p.park),el('p','🕒 '+p.hours));
+ c.append(link('Waze',`https://waze.com/ul?ll=${p.lat},${p.lon}&navigate=yes`),link('מידע נוסף','https://www.google.com/search?q='+encodeURIComponent(p.name+' נגישות שעות')));
+ if(/^https?:\/\//.test(p.site||''))c.append(link('אתר רשמי',p.site));
+ const b=el('button',i==null?'הוסף למסלול':'הסר');
+ b.onclick=()=>{if(i!=null)trip.splice(i,1);else if(!trip.some(x=>x.id===p.id)){trip.push(p);b.textContent='נוסף'}save()};
+ c.append(b);return c}
+function draw(){$('trip').replaceChildren(...(trip.length?trip.map(card):[el('p','עדיין ריק.')]))}
+function save(){try{localStorage.setItem('trip2',JSON.stringify(trip))}catch(e){}draw()}
+draw();
+function dist(a,b){const k=111320,x=(a.lon-b.lon)*k*Math.cos(a.lat*Math.PI/180),y=(a.lat-b.lat)*k;return Math.round(Math.hypot(x,y))}
+const WC={yes:'מסומן כנגיש לכיסא גלגלים',limited:'נגישות חלקית',no:'מסומן כלא נגיש'};
+$('go').onclick=async()=>{
+ const q=$('where').value.trim();if(!q)return $('status').textContent='כתבו יעד.';
+ $('go').disabled=true;$('status').textContent='מחפש...';$('results').replaceChildren();
+ let step='איתור היעד';
+ try{
+  const g=await get('https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=he&q='+encodeURIComponent(q));
+  if(!g[0]){$('status').textContent='היעד לא נמצא. נסו איות אחר או אנגלית.';return}
+  const at=`(around:${$('area').value},${g[0].lat},${g[0].lon})`;
+  const query=`[out:json][timeout:40];(nwr["tourism"~"^(attraction|museum|viewpoint|gallery|zoo|aquarium)$"]["name"]${at};nwr["leisure"~"^(park|garden)$"]["name"]["wikidata"]${at};)->.p;.p out center 60;nwr["amenity"="parking_space"]["parking_space"="disabled"](around.p:400);out center;`;
+  step='חיפוש האתרים';const opt={method:'POST',body:new URLSearchParams({data:query})};
+  const data=await get('https://overpass-api.de/api/interpreter',opt).catch(()=>get('https://overpass.private.coffee/api/interpreter',opt));
+  const all=data.elements.map(e=>({...e,lat:e.lat??e.center?.lat,lon:e.lon??e.center?.lon,tags:e.tags||{}}));
+  const parks=all.filter(e=>e.tags.parking_space==='disabled');
+  const max=+$('walk').value;
+  let list=all.filter(e=>e.tags.name&&e.tags.parking_space!=='disabled'&&e.tags.wheelchair!=='no').map(e=>{
+   const t=e.tags,d=Math.min(...parks.map(k=>dist(e,k)));
+   return{id:e.type+e.id,lat:e.lat,lon:e.lon,wd:t.wikidata,d,
+    name:t['name:he']||t.name,about:t['description:he']||(t.tourism==='viewpoint'?'תצפית':t.tourism==='museum'?'מוזיאון':t.leisure?'פארק או גן':'אתר ביקור'),
+    access:WC[t.wheelchair]||'אין מידע על נגישות',
+    park:d<=max?`חניית נכים במרחק כ-${d} מטר בקו אווירי`:isFinite(d)&&d<=400?`חניית הנכים הקרובה: כ-${d} מטר`:'לא ידוע על חניית נכים קרובה',
+    hours:t.opening_hours||'שעות לא ידועות',site:t.website||''}});
+  const score=p=>(p.d<=max?4:0)+(p.access===WC.yes?3:0)+(p.wd?1:0);
+  list=list.sort((a,b)=>score(b)-score(a)).slice(0,12);
+  const ids=list.map(p=>p.wd).filter(Boolean);
+  if(ids.length)try{
+   const w=await get('https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&origin=*&props=labels|descriptions&languages=he|en&ids='+ids.join('|'));
+   for(const p of list){const x=w.entities[p.wd];if(!x)continue;p.name=x.labels?.he?.value||p.name;p.about=(x.descriptions?.he||x.descriptions?.en)?.value||p.about}
+  }catch(e){}
+  $('results').replaceChildren(...list.map(p=>card(p)));
+  $('status').textContent=list.length?`נמצאו ${list.length} מקומות.`:'לא נמצאו מקומות. נסו אזור רחב יותר.';
+ }catch(e){$('status').textContent=/^https?:$/.test(location.protocol)?`תקלה בשלב ${step} (${e.message}). נסו שוב בעוד דקה.`:'הקובץ נפתח בתצוגה מקדימה. יש להעלות אותו לאינטרנט ולפתוח את הקישור ב-Safari.'}
+ finally{$('go').disabled=false}
+};
+</script>
+</body>
+</html>
